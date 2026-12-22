@@ -1,5 +1,11 @@
 # Changelog
 
+## kiln-microspool 0.1.4 (Kiln OS plugin)
+
+- A save or stop request (`SIGHUP`, `SIGTERM`, `SIGINT`) that reached microspool just before it went
+  to wait for the next connection was noticed only when that wait ended, up to 5 s later. It is now
+  noticed at once. No data was lost by it: usage was still written within the usual 5 s or on exit.
+
 ## kiln-microspool 0.1.3 (Kiln OS plugin)
 
 - `plugin.json` now says which Klipper hosts the plugin runs on: `"hosts": ["klippy", "kiln-host"]`

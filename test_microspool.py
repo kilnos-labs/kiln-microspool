@@ -1103,14 +1103,38 @@ def test_deferred_flush_timing_and_sighup():
         check("deferred use: written ~5 s after the first unsaved use (not 30 s)",
               used() == 10 and 4.5 <= dt <= 6.5, f"used={used()} dt={dt:.2f}")
         http_json(base, "PUT", f"/api/v1/spool/{sp['id']}/use", {"use_weight": 1})
-        srv.proc.send_signal(signal.SIGHUP)
-        time.sleep(0.4)
-        check("SIGHUP: pending use saved at once", used() == 11, used())
+        def hup_saves(want):
+            # "at once" = well before the deferred save (5 s); a busy machine may need a moment
+            srv.proc.send_signal(signal.SIGHUP)
+            t0 = time.time()
+            while used() != want and time.time() - t0 < 3:
+                time.sleep(0.002)
+            return used() == want
+        check("SIGHUP: pending use saved at once", hup_saves(11), used())
         check("SIGHUP: server keeps running", srv.proc.poll() is None and
               http_json(base, "GET", "/api/v1/health")[0] == 200)
+        # A signal between the server's flag check and its wait was noticed only at
+        # the next timeout (5 s). It takes a busy machine to hit: more busy loops
+        # than CPUs, many signals right after a request.
+        busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
+                for _ in range(2 * (os.cpu_count() or 1))]
+        lost = 0
+        try:
+            for n in range(12, 1012):
+                http_json(base, "PUT", f"/api/v1/spool/{sp['id']}/use", {"use_weight": 1})
+                if not hup_saves(n):
+                    lost = n - 11
+                    break
+        finally:
+            for p in busy:
+                p.kill()
+            for p in busy:
+                p.wait()
+        check("SIGHUP: none of 1000 lost on a busy machine", lost == 0, f"signal {lost} not noticed in 3 s")
+        n = used()
         http_json(base, "PUT", f"/api/v1/spool/{sp['id']}/use", {"use_weight": 1})
         rc = srv.stop(signal.SIGINT)
-        check("SIGINT: pending use saved on exit (rc 0)", rc == 0 and used() == 12, f"rc={rc} used={used()}")
+        check("SIGINT: pending use saved on exit (rc 0)", rc == 0 and used() == n + 1, f"rc={rc} used={used()}")
     finally:
         srv.cleanup()
 

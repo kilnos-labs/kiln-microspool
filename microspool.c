@@ -3123,6 +3123,18 @@ int main(int argc, char **argv) {
     memset(&sa_hup, 0, sizeof sa_hup);
     sa_hup.sa_handler = on_hup_signal;
     sigaction(SIGHUP, &sa_hup, NULL);   /* SIGHUP: save now and keep running */
+    /* The three stay blocked except inside ppoll(): one that arrives between the
+       checks of the flags and the wait would else be noticed only at the next
+       timeout, up to 5 s later. */
+    sigset_t sig_block, sig_wait;
+    sigemptyset(&sig_block);
+    sigaddset(&sig_block, SIGTERM);
+    sigaddset(&sig_block, SIGINT);
+    sigaddset(&sig_block, SIGHUP);
+    sigprocmask(SIG_BLOCK, &sig_block, &sig_wait);
+    sigdelset(&sig_wait, SIGTERM);
+    sigdelset(&sig_wait, SIGINT);
+    sigdelset(&sig_wait, SIGHUP);
     signal(SIGPIPE, SIG_IGN);
 
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
@@ -3180,10 +3192,11 @@ int main(int argc, char **argv) {
         double timeout_s = next_deadline - now;
         if (timeout_s < 0) timeout_s = 0;
         int timeout_ms = (int)(timeout_s * 1000.0) + 1;
+        struct timespec timeout = { timeout_ms / 1000, (timeout_ms % 1000) * 1000000L };
 
-        int pr = poll(pfds, (nfds_t)nfds, timeout_ms);
+        int pr = ppoll(pfds, (nfds_t)nfds, &timeout, &sig_wait);
         if (pr < 0) {
-            if (errno != EINTR) { perror("poll"); break; }
+            if (errno != EINTR) { perror("ppoll"); break; }
             pr = 0;
             for (int k = 0; k < nfds; k++) pfds[k].revents = 0;
         }
